@@ -257,4 +257,111 @@ Keep-Alive: timeout=5
 | 2 | Review copy | To do | 1 |
 | 3 | Draft landing page | To do | 1 |
 
+## Optimistic Concurrency Control & Race Condition Testing
 
+### Objective
+
+Test how simultaneous PATCH requests affect the same task and understand how optimistic concurrency control prevents lost updates.
+
+### 1. Unsafe Implementation – Reproducing the Race Condition
+
+Initially, the API performed the version check using a separate `SELECT` query, followed by an `UPDATE` query without a version condition.
+
+This created a race condition because multiple requests could read the same version before either request updated the database.
+
+**Test: Send two simultaneous requests with the same version.**
+
+```bash
+curl -s -i -X PATCH http://localhost:3001/tasks/1 \
+  -H "Content-Type: application/json" \
+  -d '{"status":"Done","version":4}' &
+
+curl -s -i -X PATCH http://localhost:3001/tasks/1 \
+  -H "Content-Type: application/json" \
+  -d '{"status":"Done","version":4}' &
+
+wait
+```
+
+**Observed result:**
+
+| Request | HTTP Status | Returned Version |
+|---|---|---|
+| Request A | 200 OK | 5 |
+| Request B | 200 OK | 6 |
+
+Both requests succeeded even though they used the same expected version (`4`).
+
+This demonstrated that the separate application-level version check was insufficient to prevent concurrent updates.
+
+### 2. Demonstrating Lost Updates
+
+To demonstrate the impact, two requests were sent with different status values but the same expected version.
+
+```bash
+curl -s -i -X PATCH http://localhost:3001/tasks/1 \
+  -H "Content-Type: application/json" \
+  -d '{"status":"Done","version":6}' &
+
+curl -s -i -X PATCH http://localhost:3001/tasks/1 \
+  -H "Content-Type: application/json" \
+  -d '{"status":"To do","version":6}' &
+
+wait
+```
+
+**Observed result:**
+
+| Request | HTTP Status | Returned Version | Status |
+|---|---|---|---|
+| Request A | 200 OK | 7 | Done |
+| Request B | 200 OK | 8 | To do |
+
+Final database state:
+
+- Status: `To do`
+- Version: `8`
+
+The second update overwrote the first update without detecting that it was based on stale data.
+
+This demonstrated a **lost update problem** caused by the race condition.
+
+### 3. Safe Implementation – Atomic Version Check
+
+The issue was addressed by moving the version check into the SQL `UPDATE` statement.
+
+```sql
+UPDATE tasks
+SET
+    status = ?,
+    version = version + 1
+WHERE
+    id = ?
+    AND version = ?;
+```
+
+The application then checks the number of affected rows:
+
+```javascript
+if (result.changes === 0) {
+    // Return 409 Conflict
+}
+```
+
+The database performs the version comparison and update atomically.
+
+Consequently:
+- The first request with the expected version succeeds.
+- The next request using the same stale version affects zero rows.
+- The API returns `409 Conflict` instead of silently overwriting the previous update.
+
+### Key Concepts Learned
+
+- **Race Condition:** Multiple requests access and modify shared data concurrently.
+- **TOCTOU:** A condition can become outdated between checking it and using it.
+- **Lost Update:** One client's changes overwrite another client's changes.
+- **Optimistic Concurrency Control:** Detect conflicting updates using version numbers.
+- **Atomic SQL Operations:** Combine the version check and update into one database operation.
+- **HTTP 409 Conflict:** Communicate that the client's expected resource version is stale.
+
+**Conclusion:** Application-level checks alone cannot guarantee concurrency safety. Enforcing the expected version directly in the SQL `UPDATE` statement prevents stale requests from overwriting newer changes.

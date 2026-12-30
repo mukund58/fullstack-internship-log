@@ -84,7 +84,7 @@ export function createApp(dbFile = 'task.db') {
 				return res.status(404).json({ error: 'Unknown Task ID' });
 			}
 
-			const info = move.run(status, id, Number(version));
+			const info = move.run(status, id,Number(version));
 			if(info.changes === 0) {
 				const current = db.prepare('SELECT * FROM tasks WHERE id = ?').get(id);
 				return res.status(409).json({ error: 'version Conflict',current:current });
