@@ -11,7 +11,7 @@
 
 Render the task board with explicit, non-ambiguous screen states (**Loading**, **Empty**, **Error + Retry**, and **Populated**), recover from an unavailable API without a full page refresh, and protect against stale out-of-order responses using `requestIdRef` (`useRef`).
 
-Day 003 (`../day-003-express-routes`) is kept untouched as the control copy.
+
 
 ---
 
